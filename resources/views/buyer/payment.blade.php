@@ -1,34 +1,88 @@
 @extends('layouts.app')
 @section('content')
-<div class="max-w-xl mx-auto bg-white p-8 rounded-[2rem] border border-[#F7D6C4] shadow-sm space-y-6">
+<div class="max-w-2xl mx-auto space-y-5 pb-12">
     <div>
-        <span class="px-3 py-1 bg-[#FFE8EE] text-[#C94A6E] text-xs font-extrabold rounded-full">Kode Pesanan: {{ $order->order_code }}</span>
-        <h1 class="font-coquette text-2xl font-bold mt-2">Pilih Metode Pembayaran</h1>
-        <p class="text-xs opacity-75">Selesaikan pembayaran untuk mengunci kuota bagasi {{ $order->item->origin_country }}.</p>
+        <h1 class="font-serif-title text-2xl sm:text-3xl font-bold text-[#3D1824]">Pembayaran Pesanan</h1>
+        <p class="text-xs text-[#7A4958]">Kode Pesanan: <strong class="text-[#8E3B56]">#{{ $order->order_code }}</strong> • Total: <strong>Rp {{ number_format($order->total_price, 0, ',', '.') }}</strong></p>
     </div>
 
-    <div class="bg-[#FFF9F5] p-4 rounded-2xl border border-[#F7D6C4] space-y-1.5 text-xs">
-        <div class="flex justify-between"><span>Produk:</span><strong>{{ $order->item->name }} ({{ $order->quantity }}x)</strong></div>
-        <div class="flex justify-between"><span>Estimasi Pengiriman:</span><strong class="text-[#C94A6E]">{{ $order->item->estimated_shipping }}</strong></div>
-        <div class="flex justify-between text-base font-black text-[#D46A4C] pt-2 border-t border-[#F7D6C4]">
-            <span>Total Tagihan:</span>
-            <span>Rp {{ number_format($order->total_price, 0, ',', '.') }}</span>
-        </div>
-    </div>
+    <div class="bg-white rounded-[2rem] border border-[#F8BBD0] p-6 sm:p-7 shadow-2xs space-y-5 text-xs">
+        <form action="{{ route('buyer.payment.confirm', $order->id) }}" method="POST" enctype="multipart/form-data" class="space-y-4">
+            @csrf
 
-    <form action="{{ route('buyer.payment.confirm', $order->id) }}" method="POST" class="space-y-4">
-        @csrf
-        <div class="grid grid-cols-1 gap-2.5">
-            @foreach(['PayPal', 'BRI', 'BNI', 'BCA', 'Amazon Wallet'] as $method)
-                <label class="flex items-center justify-between p-3.5 rounded-2xl border border-[#F5CBB7] hover:bg-[#FFF5EE] cursor-pointer">
-                    <span class="text-xs font-extrabold">{{ $method }}</span>
-                    <input type="radio" name="payment_method" value="{{ $method }}" {{ $loop->first ? 'checked' : '' }} class="accent-[#E88565]">
-                </label>
-            @endforeach
-        </div>
-        <button type="submit" class="w-full py-3.5 bg-[#E16B8C] hover:bg-[#C94A6E] text-white font-extrabold text-xs rounded-full shadow">
-            Konfirmasi Pembayaran Sekarang
-        </button>
-    </form>
+            <div>
+                <label class="block font-bold mb-1.5 text-[#3D1824]">Pilih Metode Pembayaran *</label>
+                <select name="payment_method" id="paymentMethodSelect" required class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-3 font-semibold">
+                    <option value="BCA">Transfer Bank BCA (VA / Manual)</option>
+                    <option value="BNI">Transfer Bank BNI</option>
+                    <option value="BRI">Transfer Bank BRI</option>
+                    <option value="Mandiri">Transfer Bank Mandiri</option>
+                    <option value="QRIS">QRIS (Semua E-Wallet & Mobile Banking)</option>
+                    <option value="GoPay">GoPay</option>
+                    <option value="DANA">DANA</option>
+                    <option value="PayPal">PayPal</option>
+                    <option value="Amazon Wallet">Amazon Wallet</option>
+                </select>
+            </div>
+
+            <!-- Tombol Integrasi API Pembayaran -->
+            <div class="p-4 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-extrabold text-[#3D1824]">Pembayaran Otomatis (Payment Gateway API)</span>
+                    <button type="button" onclick="requestPaymentApi()" class="px-4 py-2 rounded-full bg-[#3D1824] hover:bg-[#5E2839] text-white font-extrabold text-[11px] transition">
+                        Generate Kode / Bayar via API
+                    </button>
+                </div>
+                <p id="apiResultBox" class="hidden text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 p-3 rounded-xl"></p>
+            </div>
+
+            <!-- Upload Bukti Pembayaran & Verifikasi -->
+            <div>
+                <label class="block font-bold mb-1.5 text-[#3D1824]">Upload Bukti Pembayaran (Untuk Verifikasi) *</label>
+                <input type="file" name="payment_proof" accept="image/*" required class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5">
+                <p class="text-[11px] text-[#8E5668] mt-1">Format JPG/PNG/WEBP maks. 3 MB. Sistem akan langsung memverifikasi bukti pembayaran Anda.</p>
+            </div>
+
+            <button type="submit" class="w-full py-3.5 bg-[#8E3B56] hover:bg-[#742D44] text-white font-extrabold rounded-2xl shadow transition">
+                Kirim Bukti & Verifikasi Pembayaran &rarr;
+            </button>
+        </form>
+    </div>
 </div>
+
+<script>
+async function requestPaymentApi() {
+    const box = document.getElementById('apiResultBox');
+    box.classList.remove('hidden');
+    box.textContent = 'Menghubungkan ke Payment Gateway API...';
+
+    try {
+        const res = await fetch("{{ route('buyer.payment.api', $order->id) }}", {
+            method: 'POST',
+            headers: {
+                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                'Accept': 'application/json'
+            }
+        });
+        const data = await res.json();
+        if (data.mode === 'midtrans' && data.redirect_url) {
+            box.innerHTML = `Berhasil terhubung ke Midtrans! <a href="${data.redirect_url}" target="_blank" class="underline">Klik di sini untuk menyelesaikan pembayaran</a>`;
+        } else {
+            box.textContent = `Kode Virtual Account API aktif: ${data.va_number} (Ref: ${data.reference}) — Silakan upload bukti transfer di bawah.`;
+        }
+    } catch (e) {
+        box.textContent = 'Gagal menghubungi API pembayaran. Gunakan upload bukti transfer manual.';
+    }
+}
+</script>
+
+<script>
+document.querySelectorAll('input[name="payment_method"], select[name="payment_method"]').forEach(el => {
+    el.addEventListener('change', function () {
+        const val = this.value.toLowerCase();
+        document.getElementById('qrisBox')?.classList.toggle('hidden', !val.includes('qris'));
+        document.getElementById('bankInputBox')?.classList.toggle('hidden', !val.includes('bank') && !val.includes('transfer'));
+    });
+});
+</script>
 @endsection

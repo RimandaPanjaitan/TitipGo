@@ -4,5 +4,5 @@ use Illuminate\Database\Eloquent\Model;
 
 class Notification extends Model
 {
-    protected $fillable = ['role', 'title', 'message', 'is_read'];
+    protected $fillable = ['role', 'user_email', 'title', 'message', 'is_read'];
 }
