@@ -2,7 +2,8 @@
 @section('content')
 <div class="max-w-4xl mx-auto space-y-6">
     <h1 class="font-serif-title text-2xl font-bold text-[#522238]">Lacak Pesanan & Bukti Resi</h1>
-    @foreach($orders as $order)
+
+    @forelse($orders as $order)
         <div class="bg-white p-6 rounded-3xl border border-[#F8BBD0] space-y-4 shadow-2xs">
             <div class="flex flex-col sm:flex-row justify-between gap-2">
                 <div>
@@ -43,7 +44,20 @@
                 </div>
             @endif
         </div>
-    @endforeach
+    @empty
+        <div class="bg-white p-12 rounded-[2rem] border border-[#F8BBD0] text-center space-y-3 shadow-2xs">
+            <div class="w-14 h-14 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] text-[#D81B60] flex items-center justify-center mx-auto">
+                <i data-lucide="package-x" class="w-7 h-7"></i>
+            </div>
+            <h3 class="font-serif-title text-xl font-bold text-[#522238]">Tidak Ada Pesanan</h3>
+            <p class="text-xs text-[#8E4A67] max-w-md mx-auto">Anda belum memiliki riwayat atau pesanan aktif saat ini. Yuk, cari makanan favorit dari luar negeri di katalog!</p>
+            <div class="pt-2">
+                <a href="{{ route('buyer.catalog') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#EC407A] hover:bg-[#D81B60] text-white font-extrabold text-xs shadow transition">
+                    Jelajahi Katalog Makanan &rarr;
+                </a>
+            </div>
+        </div>
+    @endforelse
 </div>
 
 <!-- POP-UP MODAL RESI IN-APP -->

@@ -8,7 +8,11 @@ use App\Models\Notification;
 use App\Models\Order;
 use App\Models\Withdrawal;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 class JastipController extends Controller
@@ -27,7 +31,7 @@ class JastipController extends Controller
         ];
     }
 
-    // 1. Landing & Auth (Log In: Nama, Email @gmail.com, Password | Sign Up: Lengkap)
+    // 1. Landing & Auth
     public function landing()
     {
         $featuredItems = JastipItem::latest()->take(4)->get();
@@ -38,12 +42,17 @@ class JastipController extends Controller
     {
         $role = $request->get('role', 'buyer');
         $mode = $request->get('mode', 'login');
-        return view('auth', compact('role', 'mode'));
+
+        $rememberedName  = $request->cookie('remember_name', '');
+        $rememberedEmail = $request->cookie('remember_email', '');
+
+        return view('auth', compact('role', 'mode', 'rememberedName', 'rememberedEmail'));
     }
 
     public function authSubmit(Request $request)
     {
-        $mode = $request->input('mode', 'login');
+        $mode  = $request->input('mode', 'login');
+        $email = strtolower(trim($request->input('email', '')));
 
         $rules = [
             'name'     => 'required|string|max:100',
@@ -75,44 +84,141 @@ class JastipController extends Controller
             'password.regex'    => 'Kata sandi wajib memuat huruf besar, huruf kecil, angka, dan karakter spesial.',
         ]);
 
-        $accountName = ucwords(strtolower(trim($request->name)));
-        $isJastiper  = ($request->role === 'jastiper');
+        $accountKey   = 'registered_user_' . md5($email);
+        $attemptKey   = 'login_attempts_' . md5($email);
+        $lockoutKey   = 'login_locked_' . md5($email);
+        $accountName  = ucwords(strtolower(trim($request->name)));
+        $isJastiper   = ($request->role === 'jastiper');
+        $isNewAccount = ($mode === 'signup');
 
-        if ($mode === 'signup') {
-            $phone       = trim($request->phone);
-            $street      = trim($request->street);
-            $city        = trim($request->city);
-            $province    = trim($request->province);
-            $postalCode  = trim($request->postal_code);
-            $fullAddress = "{$street}, {$city}, {$province} {$postalCode}";
+        if ($isNewAccount) {
+            $userData = [
+                'name'        => $accountName,
+                'email'       => $email,
+                'password'    => Hash::make($request->password),
+                'phone'       => trim($request->phone),
+                'street'      => trim($request->street),
+                'city'        => trim($request->city),
+                'province'    => trim($request->province),
+                'postal_code' => trim($request->postal_code),
+                'address'     => trim($request->street) . ', ' . trim($request->city) . ', ' . trim($request->province) . ' ' . trim($request->postal_code),
+            ];
+            Cache::put($accountKey, $userData, now()->addDays(30));
+
+            $phone       = $userData['phone'];
+            $street      = $userData['street'];
+            $city        = $userData['city'];
+            $province    = $userData['province'];
+            $postalCode  = $userData['postal_code'];
+            $fullAddress = $userData['address'];
         } else {
-            $phone       = session('user_phone', '0812-6489-2026');
-            $street      = session('user_street', 'Sitoluama');
-            $city        = session('user_city', 'Laguboti, Toba');
-            $province    = session('user_province', 'Sumatera Utara');
-            $postalCode  = session('user_postal_code', '22381');
-            $fullAddress = session('user_address', 'Sitoluama, Laguboti, Toba, Sumatera Utara 22381');
+            if (Cache::has($lockoutKey)) {
+                return back()
+                    ->withInput($request->except('password'))
+                    ->with('lockout', true)
+                    ->with('error', 'Akun terkunci sementara karena 3 kali salah memasukkan kata sandi. Silakan gunakan fitur Lupa Password di bawah.');
+            }
+
+            $savedUser = Cache::get($accountKey);
+            if ($savedUser && !Hash::check($request->password, $savedUser['password'])) {
+                $attempts = Cache::get($attemptKey, 0) + 1;
+                Cache::put($attemptKey, $attempts, now()->addMinutes(15));
+
+                if ($attempts >= 3) {
+                    Cache::put($lockoutKey, true, now()->addMinutes(15));
+                    return back()
+                        ->withInput($request->except('password'))
+                        ->with('lockout', true)
+                        ->with('error', 'Anda sudah salah memasukkan kata sandi 3 kali! Akses masuk dikunci. Silakan klik "Lupa Password?" untuk mengatur ulang.');
+                }
+
+                $sisa = 3 - $attempts;
+                return back()
+                    ->withInput($request->except('password'))
+                    ->with('error', "Kata sandi salah! Sisa percobaan Anda: {$sisa} kali lagi.");
+            }
+
+            Cache::forget($attemptKey);
+            Cache::forget($lockoutKey);
+
+            $phone       = $savedUser['phone']       ?? session('user_phone', '0812-6489-2026');
+            $street      = $savedUser['street']      ?? session('user_street', 'Sitoluama');
+            $city        = $savedUser['city']        ?? session('user_city', 'Laguboti, Toba');
+            $province    = $savedUser['province']    ?? session('user_province', 'Sumatera Utara');
+            $postalCode  = $savedUser['postal_code'] ?? session('user_postal_code', '22381');
+            $fullAddress = $savedUser['address']     ?? session('user_address', 'Sitoluama, Laguboti, Toba, Sumatera Utara 22381');
+        }
+
+        if ($request->has('remember_me')) {
+            Cookie::queue('remember_name', $accountName, 60 * 24 * 30);
+            Cookie::queue('remember_email', $email, 60 * 24 * 30);
+        } else {
+            Cookie::queue(Cookie::forget('remember_name'));
+            Cookie::queue(Cookie::forget('remember_email'));
         }
 
         session([
             'is_logged_in'     => true,
+            'is_new_account'   => $isNewAccount,
             'is_jastiper'      => $isJastiper,
             'user_name'        => $accountName,
-            'user_email'       => strtolower(trim($request->email)),
+            'user_email'       => $email,
             'user_phone'       => $phone,
             'user_street'      => $street,
             'user_city'        => $city,
             'user_province'    => $province,
             'user_postal_code' => $postalCode,
             'user_address'     => $fullAddress,
-            'user_birthdate'   => '14 Februari 2002',
-            'user_gender'      => 'Perempuan',
+            'user_birthdate'   => $isNewAccount ? '' : '2002-02-14',
+            'user_gender'      => $isNewAccount ? '' : 'Perempuan',
             'user_avatar'      => 'https://api.dicebear.com/9.x/lorelei/svg?seed=' . urlencode($accountName) . '&backgroundColor=ffd5dc',
         ]);
         session()->save();
 
+        $greeting = $isNewAccount
+            ? "Pendaftaran akun baru berhasil, {$accountName}! Akun Anda siap digunakan dari awal."
+            : "Selamat datang kembali, {$accountName}!";
+
         return redirect()->route('location.setup', ['next' => $isJastiper ? 'jastiper' : 'buyer'])
-            ->with('success', "Selamat datang, {$accountName}! Silakan konfirmasi titik lokasi Anda.");
+            ->with('success', $greeting);
+    }
+
+    public function forgotPasswordForm(Request $request)
+    {
+        $email = $request->get('email', $request->cookie('remember_email', ''));
+        return view('forgot-password', compact('email'));
+    }
+
+    public function resetPasswordSubmit(Request $request)
+    {
+        $request->validate([
+            'email'        => ['required', 'email', 'regex:/^[a-zA-Z0-9._%+-]+@gmail\.com$/i'],
+            'new_password' => [
+                'required', 'string', 'min:8', 'confirmed',
+                'regex:/[a-z]/', 'regex:/[A-Z]/', 'regex:/[0-9]/', 'regex:/[\W_]/',
+            ],
+        ], [
+            'email.regex'            => 'Email wajib menggunakan domain @gmail.com.',
+            'new_password.confirmed' => 'Konfirmasi kata sandi baru tidak cocok.',
+            'new_password.min'       => 'Kata sandi baru minimal 8 karakter.',
+            'new_password.regex'     => 'Kata sandi wajib memuat huruf besar, huruf kecil, angka, dan simbol.',
+        ]);
+
+        $email      = strtolower(trim($request->email));
+        $accountKey = 'registered_user_' . md5($email);
+        $savedUser  = Cache::get($accountKey);
+
+        if (!$savedUser) {
+            return back()->withInput()->with('error', 'Email tersebut belum terdaftar. Silakan daftar akun baru terlebih dahulu.');
+        }
+
+        $savedUser['password'] = Hash::make($request->new_password);
+        Cache::put($accountKey, $savedUser, now()->addDays(30));
+        Cache::forget('login_attempts_' . md5($email));
+        Cache::forget('login_locked_' . md5($email));
+
+        return redirect()->route('auth', ['mode' => 'login'])
+            ->with('success', 'Kata sandi berhasil diperbarui dan akun telah dibuka! Silakan Log In dengan kata sandi baru.');
     }
 
     // 2. Halaman Menyalakan Lokasi & Welcome Screen
@@ -125,14 +231,24 @@ class JastipController extends Controller
     public function locationSave(Request $request)
     {
         $request->validate([
-            'city'    => 'required|string|max:100',
-            'address' => 'required|string|max:255',
+            'province'    => 'required|string|max:100',
+            'city'        => 'required|string|max:100',
+            'regency'     => 'nullable|string|max:100',
+            'district'    => 'required|string|max:100',
+            'postal_code' => ['required', 'regex:/^[0-9]{5}$/'],
         ]);
 
+        $cityLabel   = $request->city ?: $request->regency;
+        $fullAddress = trim("{$request->district}, {$cityLabel}, {$request->province} {$request->postal_code}");
+
         session([
-            'user_city'    => $request->city,
-            'user_address' => $request->address,
-            'location_on'  => true,
+            'user_province'    => $request->province,
+            'user_city'        => $cityLabel,
+            'user_regency'     => $request->regency ?? $cityLabel,
+            'user_district'    => $request->district,
+            'user_postal_code' => $request->postal_code,
+            'user_address'     => $fullAddress,
+            'location_on'      => true,
         ]);
 
         if ($request->next === 'jastiper') {
@@ -152,16 +268,30 @@ class JastipController extends Controller
         return view('welcome-screen', compact('user', 'isJastiper', 'destinationRoute'));
     }
 
-    // 3. POV PEMBELI: Dashboard, Katalog, Detail Produk, Pemesanan, Pembayaran, Resi, Pelacakan, Profil
+    // 3. POV PEMBELI
     public function buyerDashboard()
     {
         if (session('is_jastiper')) return redirect()->route('jastiper.dashboard');
 
-        $user = $this->getDefaultUser();
+        $user  = $this->getDefaultUser();
+        $email = session('user_email');
         $items = JastipItem::latest()->take(6)->get();
-        $orders = Order::with('item')->latest()->get();
-        $totalSpent = $orders->sum('total_price');
-        $unreadNotif = Notification::where('role', 'buyer')->where('is_read', false)->count();
+
+        if (session('is_new_account')) {
+            $orders      = Order::with('item')->where('buyer_email', $email)->latest()->get();
+            $totalSpent  = $orders->sum('total_price');
+            $unreadNotif = Notification::where('role', 'buyer')
+                ->where('user_email', $email)
+                ->where('is_read', false)
+                ->count();
+        } else {
+            $orders      = Order::with('item')->latest()->get();
+            $totalSpent  = $orders->sum('total_price');
+            $unreadNotif = Notification::where('role', 'buyer')
+                ->where('user_email', $email)
+                ->where('is_read', false)
+                ->count();
+        }
 
         return view('buyer.dashboard', compact('user', 'items', 'orders', 'totalSpent', 'unreadNotif'));
     }
@@ -257,9 +387,10 @@ class JastipController extends Controller
                 ]);
 
                 Notification::create([
-                    'role'    => 'jastiper',
-                    'title'   => "Pesanan Baru #{$order->order_code}",
-                    'message' => "{$buyerName} menitip {$qty}x {$item->name} ({$item->origin_country}).",
+                    'role'       => 'jastiper',
+                    'user_email' => session('user_email'),
+                    'title'      => "Pesanan Baru #{$order->order_code}",
+                    'message'    => "{$buyerName} menitip {$qty}x {$item->name} ({$item->origin_country}).",
                 ]);
             });
 
@@ -284,23 +415,82 @@ class JastipController extends Controller
     public function confirmPayment(Request $request, $orderId)
     {
         $request->validate([
-            'payment_method' => 'required|in:PayPal,BRI,BNI,BCA,Amazon Wallet',
+            'payment_method' => 'required|string|max:60',
+            'payment_proof'  => 'nullable|image|mimes:jpg,jpeg,png,webp|max:3072',
         ]);
 
         $order = Order::with('item')->findOrFail($orderId);
+
+        $proofPath = $order->payment_proof;
+        if ($request->hasFile('payment_proof')) {
+            $proofPath = $request->file('payment_proof')->store('payment_proofs', 'public');
+        }
+
+        $status = $request->hasFile('payment_proof') ? 'Terverifikasi & Lunas' : 'Lunas';
+
         $order->update([
-            'payment_method' => $request->payment_method,
-            'payment_status' => 'Lunas',
+            'payment_method'    => $request->payment_method,
+            'payment_status'    => $status,
+            'payment_proof'     => $proofPath,
+            'payment_reference' => $order->payment_reference ?: 'INV-' . strtoupper(Str::random(8)),
         ]);
 
         Notification::create([
-            'role'    => 'buyer',
-            'title'   => "Pembayaran Lunas #{$order->order_code}",
-            'message' => "Pembayaran Rp " . number_format($order->total_price, 0, ',', '.') . " via {$request->payment_method} berhasil dikonfirmasi.",
+            'role'       => 'buyer',
+            'user_email' => $order->buyer_email ?: session('user_email'),
+            'title'      => "Pembayaran {$status} #{$order->order_code}",
+            'message'    => "Pembayaran ({$order->buyer_name}) Rp " . number_format($order->total_price, 0, ',', '.') . " via {$request->payment_method} berhasil diverifikasi.",
         ]);
 
         return redirect()->route('buyer.receipt', $order->id)
-            ->with('success', "Pembayaran via {$request->payment_method} berhasil! Berikut bukti resi digital Anda.");
+            ->with('success', "Pembayaran via {$request->payment_method} berhasil diverifikasi!");
+    }
+
+    public function createPaymentApiToken(Request $request, $orderId)
+    {
+        $order = Order::with('item')->findOrFail($orderId);
+        $serverKey = env('MIDTRANS_SERVER_KEY');
+
+        if (!empty($serverKey)) {
+            $isProd = filter_var(env('MIDTRANS_IS_PRODUCTION', false), FILTER_VALIDATE_BOOLEAN);
+            $endpoint = $isProd
+                ? 'https://app.midtrans.com/snap/v1/transactions'
+                : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
+
+            $response = Http::withBasicAuth($serverKey, '')
+                ->post($endpoint, [
+                    'transaction_details' => [
+                        'order_id'     => $order->order_code . '-' . time(),
+                        'gross_amount' => (int) $order->total_price,
+                    ],
+                    'customer_details' => [
+                        'first_name' => $order->buyer_name,
+                        'email'      => $order->buyer_email,
+                        'phone'      => $order->buyer_phone,
+                    ],
+                ]);
+
+            if ($response->successful()) {
+                $data = $response->json();
+                return response()->json([
+                    'status'       => 'ok',
+                    'mode'         => 'midtrans',
+                    'snap_token'   => $data['token'] ?? null,
+                    'redirect_url' => $data['redirect_url'] ?? null,
+                ]);
+            }
+        }
+
+        $vaNumber = '8808' . rand(10000000, 99999999);
+        $order->update(['payment_reference' => 'API-' . $vaNumber]);
+
+        return response()->json([
+            'status'     => 'ok',
+            'mode'       => 'sandbox_demo',
+            'reference'  => 'API-' . $vaNumber,
+            'va_number'  => $vaNumber,
+            'amount'     => $order->total_price,
+        ]);
     }
 
     public function receiptPage($orderId)
@@ -313,15 +503,30 @@ class JastipController extends Controller
     public function trackOrders()
     {
         if (session('is_jastiper')) return redirect()->route('jastiper.dashboard');
-        $orders = Order::with('item')->latest()->get();
+
+        if (session('is_new_account')) {
+            $orders = Order::with('item')->where('buyer_email', session('user_email'))->latest()->get();
+        } else {
+            $orders = Order::with('item')->latest()->get();
+        }
+
         return view('buyer.track', compact('orders'));
     }
 
     public function buyerNotifications()
     {
         if (session('is_jastiper')) return redirect()->route('jastiper.dashboard');
-        $notifications = Notification::where('role', 'buyer')->latest()->get();
-        Notification::where('role', 'buyer')->update(['is_read' => true]);
+
+        $email = session('user_email');
+        $notifications = Notification::where('role', 'buyer')
+            ->where('user_email', $email)
+            ->latest()
+            ->get();
+
+        Notification::where('role', 'buyer')
+            ->where('user_email', $email)
+            ->update(['is_read' => true]);
+
         return view('buyer.notifications', compact('notifications'));
     }
 
@@ -368,7 +573,7 @@ class JastipController extends Controller
         return back()->with('success', 'Profil dan foto akun Pembeli berhasil diperbarui!');
     }
 
-    // 4. ALUR SATU ARAH: Pembeli Mendaftar Jadi Jastiper (3 Bagian Form Partner Jastiper)
+    // 4. ALUR SATU ARAH: Pembeli Mendaftar Jadi Jastiper
     public function applyJastiperForm()
     {
         if (session('is_jastiper')) {
@@ -380,12 +585,16 @@ class JastipController extends Controller
 
     public function applyJastiperSubmit(Request $request)
     {
+        $idRule = $request->input('id_type') === 'KTP'
+            ? ['required', 'regex:/^[0-9]{16}$/']
+            : ['required', 'string', 'min:6', 'max:20'];
+
         $request->validate([
             'name'           => 'required|string|max:100',
             'email'          => ['required', 'email', 'regex:/^[a-zA-Z0-9._%+-]+@gmail\.com$/i'],
             'phone'          => 'required|string|max:30',
             'id_type'        => 'required|in:KTP,Paspor',
-            'id_number'      => 'required|string|min:4|max:30',
+            'id_number'      => $idRule,
             'full_address'   => 'required|string|max:255',
             'city'           => 'required|string|max:100',
             'province'       => 'required|string|max:100',
@@ -402,6 +611,7 @@ class JastipController extends Controller
             'agree_customs'  => 'accepted',
         ], [
             'email.regex'                => 'Email Jastiper wajib menggunakan domain @gmail.com.',
+            'id_number.regex'            => 'Nomor Induk Kependudukan (NIK) KTP wajib tepat 16 digit angka.',
             'return_date.after_or_equal' => 'Tanggal kembali tidak boleh lebih awal dari tanggal berangkat.',
             'categories.required'        => 'Pilih minimal satu kategori makanan yang dapat dibawa.',
             'agree_customs.accepted'     => 'Centang kotak persetujuan aturan Bea Cukai dan Karantina.',
@@ -415,13 +625,16 @@ class JastipController extends Controller
             $bank->is_primary     = true;
             $bank->save();
 
-            $notif = new Notification();
-            $notif->role    = 'jastiper';
-            $notif->title   = 'Akun Partner Jastiper Aktif!';
-            $notif->message = "Selamat {$request->name}, rute {$request->destination} ({$request->capacity_kg} kg) siap digunakan untuk membuka PO.";
-            $notif->save();
+            if (!session('is_new_account')) {
+                $notif = new Notification();
+                $notif->role       = 'jastiper';
+                $notif->user_email = strtolower(trim($request->email));
+                $notif->title      = 'Akun Partner Jastiper Aktif!';
+                $notif->message    = "Selamat {$request->name}, rute {$request->destination} ({$request->capacity_kg} kg) siap digunakan untuk membuka PO.";
+                $notif->save();
+            }
         } catch (\Throwable $e) {
-            // Tetap lanjutkan aktivasi sesi Jastiper meskipun tabel log opsional mengalami kendala
+            // Lanjutkan
         }
 
         session([
@@ -443,24 +656,45 @@ class JastipController extends Controller
             ->with('success', "Selamat {$request->name}! Akun Anda telah resmi aktif sebagai Partner Jastiper.");
     }
 
-    // 5. POV JASTIPER: Dashboard, Grafik, & Pencairan Dana
+    // 5. POV JASTIPER: Dashboard
     public function shopperDashboard()
     {
         if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
 
-        $user         = $this->getDefaultUser();
-        $items        = JastipItem::latest()->get();
-        $orders       = Order::with('item')->latest()->get();
-        $bankAccounts = BankAccount::latest()->get();
-        $withdrawals  = Withdrawal::latest()->get();
+        $user     = $this->getDefaultUser();
+        $userName = session('user_name');
+        $email    = session('user_email');
 
-        $totalRevenue     = Order::where('payment_status', 'Lunas')->sum('subtotal');
-        $totalWithdrawn   = Withdrawal::sum('amount');
-        $availableBalance = max(0, $totalRevenue - $totalWithdrawn);
-        $unreadNotif      = Notification::where('role', 'jastiper')->where('is_read', false)->count();
-
-        $chartLabels = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-        $chartData   = [2, 4, 3, 5, 4, 6, max(1, $orders->count())];
+        if (session('is_new_account')) {
+            $items            = JastipItem::where('jastiper_name', $userName)->latest()->get();
+            $itemIds          = $items->pluck('id');
+            $orders           = Order::with('item')->whereIn('jastip_item_id', $itemIds)->latest()->get();
+            $bankAccounts     = BankAccount::where('account_holder', 'like', "%{$userName}%")->latest()->get();
+            $withdrawals      = collect();
+            $totalRevenue     = $orders->where('payment_status', 'Lunas')->sum('subtotal');
+            $totalWithdrawn   = 0;
+            $availableBalance = $totalRevenue;
+            $unreadNotif      = Notification::where('role', 'jastiper')
+                ->where('user_email', $email)
+                ->where('is_read', false)
+                ->count();
+            $chartLabels      = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+            $chartData        = [0, 0, 0, 0, 0, 0, $orders->count()];
+        } else {
+            $items            = JastipItem::latest()->get();
+            $orders           = Order::with('item')->latest()->get();
+            $bankAccounts     = BankAccount::latest()->get();
+            $withdrawals      = Withdrawal::latest()->get();
+            $totalRevenue     = Order::where('payment_status', 'Lunas')->sum('subtotal');
+            $totalWithdrawn   = Withdrawal::sum('amount');
+            $availableBalance = max(0, $totalRevenue - $totalWithdrawn);
+            $unreadNotif      = Notification::where('role', 'jastiper')
+                ->where('user_email', $email)
+                ->where('is_read', false)
+                ->count();
+            $chartLabels      = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+            $chartData        = [2, 4, 3, 5, 4, 6, max(1, $orders->count())];
+        }
 
         return view('shopper.dashboard', compact(
             'user',
@@ -486,7 +720,8 @@ class JastipController extends Controller
             'amount'          => 'required|integer|min:10000',
         ]);
 
-        $bank = BankAccount::findOrFail($request->bank_account_id);
+        $bank     = BankAccount::findOrFail($request->bank_account_id);
+        $userName = session('user_name');
 
         Withdrawal::create([
             'provider'       => $bank->provider,
@@ -496,19 +731,26 @@ class JastipController extends Controller
         ]);
 
         Notification::create([
-            'role'    => 'jastiper',
-            'title'   => 'Pencairan Dana Berhasil',
-            'message' => 'Dana sebesar Rp ' . number_format($request->amount, 0, ',', '.') . " telah ditransfer ke {$bank->provider} ({$bank->account_number}).",
+            'role'       => 'jastiper',
+            'user_email' => session('user_email'),
+            'title'      => 'Pencairan Dana Berhasil',
+            'message'    => "Dana ({$userName}) sebesar Rp " . number_format($request->amount, 0, ',', '.') . " telah ditransfer ke {$bank->provider} ({$bank->account_number}).",
         ]);
 
         return back()->with('success', 'Dana Rp ' . number_format($request->amount, 0, ',', '.') . " berhasil dicairkan ke {$bank->provider}!");
     }
 
-    // 6. POV JASTIPER: Kelola Katalog & Buka PO Baru
+    // 6. POV JASTIPER: Kelola Katalog & Pre-Order
     public function shopperCatalog()
     {
         if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
-        $items = JastipItem::latest()->get();
+
+        if (session('is_new_account')) {
+            $items = JastipItem::where('jastiper_name', session('user_name'))->latest()->get();
+        } else {
+            $items = JastipItem::latest()->get();
+        }
+
         return view('shopper.catalog', compact('items'));
     }
 
@@ -605,11 +847,18 @@ class JastipController extends Controller
         return back()->with('success', "Item \"{$name}\" berhasil dihapus dari katalog.");
     }
 
-    // 7. POV JASTIPER: Kelola Status Pesanan (4 Tahap)
+    // 7. POV JASTIPER: Kelola Status Pesanan
     public function shopperOrders()
     {
         if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
-        $orders = Order::with('item')->latest()->get();
+
+        if (session('is_new_account')) {
+            $itemIds = JastipItem::where('jastiper_name', session('user_name'))->pluck('id');
+            $orders  = Order::with('item')->whereIn('jastip_item_id', $itemIds)->latest()->get();
+        } else {
+            $orders  = Order::with('item')->latest()->get();
+        }
+
         return view('shopper.orders', compact('orders'));
     }
 
@@ -640,20 +889,30 @@ class JastipController extends Controller
         $order->update($updateData);
 
         Notification::create([
-            'role'    => 'buyer',
-            'title'   => "Update Pesanan #{$order->order_code}",
-            'message' => "Status pesanan Anda kini: {$updateData['status_label']}",
+            'role'       => 'buyer',
+            'user_email' => $order->buyer_email ?: session('user_email'),
+            'title'      => "Update Pesanan #{$order->order_code}",
+            'message'    => "Status pesanan ({$order->buyer_name}) Anda kini: {$updateData['status_label']}",
         ]);
 
         return back()->with('success', "Status pesanan #{$order->order_code} berhasil diperbarui ke tahap {$step}!");
     }
 
-    // 8. POV JASTIPER: Notifikasi, Profil, Foto & Rekening Bank
+    // 8. POV JASTIPER: Notifikasi per Akun
     public function shopperNotifications()
     {
         if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
-        $notifications = Notification::where('role', 'jastiper')->latest()->get();
-        Notification::where('role', 'jastiper')->update(['is_read' => true]);
+
+        $email = session('user_email');
+        $notifications = Notification::where('role', 'jastiper')
+            ->where('user_email', $email)
+            ->latest()
+            ->get();
+
+        Notification::where('role', 'jastiper')
+            ->where('user_email', $email)
+            ->update(['is_read' => true]);
+
         return view('shopper.notifications', compact('notifications'));
     }
 
@@ -661,7 +920,9 @@ class JastipController extends Controller
     {
         if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
         $user         = $this->getDefaultUser();
-        $bankAccounts = BankAccount::latest()->get();
+        $bankAccounts = session('is_new_account')
+            ? BankAccount::where('account_holder', 'like', "%{$user['name']}%")->latest()->get()
+            : BankAccount::latest()->get();
         return view('shopper.profile', compact('user', 'bankAccounts'));
     }
 

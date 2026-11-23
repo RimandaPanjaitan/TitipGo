@@ -1,10 +1,11 @@
 @extends('layouts.app')
 @section('content')
-<div class="max-w-5xl mx-auto space-y-6">
+<div class="max-w-3xl mx-auto space-y-3 pb-10">
     <div>
-        <h1 class="font-serif-title text-3xl font-bold text-[#3D1824]">Profil Saya</h1>
-        <p class="text-xs text-[#7A4958]">Kelola informasi akun, alamat pengiriman, dan preferensimu</p>
+        <h1 class="font-serif-title text-2xl sm:text-3xl font-bold text-[#3D1824]">Profil Pembeli</h1>
+        <p class="text-xs text-[#7A4958]">Kelola informasi akun dan alamat pengiriman Anda.</p>
     </div>
+    <div class="bg-white rounded-[2rem] border border-[#F8BBD0] p-6 sm:p-7 shadow-2xs">
 
     <!-- Banner Profil Rose-Mauve -->
     <div class="bg-gradient-to-r from-[#A64D69] to-[#8E3B56] text-white rounded-[2rem] p-6 sm:p-7 flex flex-col sm:flex-row items-center gap-5 shadow-sm">
@@ -52,10 +53,19 @@
                     <button type="submit" class="px-5 py-2 bg-[#A64D69] hover:bg-[#88334E] text-white font-extrabold rounded-full">Simpan</button>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block font-bold mb-1 text-[#7A4958]">Nama Lengkap</label>
-                        <input type="text" name="name" value="{{ $user['name'] }}" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
-                    </div>
+    <div>
+        <label class="block font-bold mb-1 text-[#3D1824]">Jenis Kelamin</label>
+        <select name="gender" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
+            <option value="">-- Pilih Jenis Kelamin --</option>
+            <option value="Laki-laki" {{ session('user_gender') === 'Laki-laki' ? 'selected' : '' }}>Laki-laki</option>
+            <option value="Perempuan" {{ session('user_gender') === 'Perempuan' ? 'selected' : '' }}>Perempuan</option>
+        </select>
+    </div>
+    <div>
+        <label class="block font-bold mb-1 text-[#3D1824]">Tanggal Lahir</label>
+        <input type="date" name="birthdate" value="{{ session('user_birthdate') }}" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
+    </div>
+</div>
                     <div>
                         <label class="block font-bold mb-1 text-[#7A4958]">Nomor HP</label>
                         <input type="text" name="phone" value="{{ $user['phone'] }}" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
