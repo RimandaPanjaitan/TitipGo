@@ -75,6 +75,7 @@ async function requestPaymentApi() {
     }
 }
 </script>
+<<<<<<< HEAD
 
 <script>
 document.querySelectorAll('input[name="payment_method"], select[name="payment_method"]').forEach(el => {
@@ -85,4 +86,6 @@ document.querySelectorAll('input[name="payment_method"], select[name="payment_me
     });
 });
 </script>
+=======
+>>>>>>> 98d116f109f33ba44ea9839ed03fce5fd27331a3
 @endsection
