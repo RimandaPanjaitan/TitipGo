@@ -45,6 +45,7 @@ Route::prefix('jastiper')->group(function () {
     Route::delete('/catalog/{id}', [JastipController::class, 'destroyCatalogItem'])->name('jastiper.catalog.destroy');
     Route::get('/orders', [JastipController::class, 'shopperOrders'])->name('jastiper.orders');
     Route::patch('/orders/{orderId}/status', [JastipController::class, 'updateOrderStatus'])->name('jastiper.orders.status');
+    Route::post('/orders/{orderId}/verify', [JastipController::class, 'verifyPayment'])->name('jastiper.orders.verify');
     Route::post('/withdraw', [JastipController::class, 'withdrawFunds'])->name('jastiper.withdraw');
     Route::get('/notifications', [JastipController::class, 'shopperNotifications'])->name('jastiper.notifications');
     Route::get('/profile', [JastipController::class, 'shopperProfile'])->name('jastiper.profile');

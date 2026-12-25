@@ -1,15 +1,10 @@
 @extends('layouts.app')
 @section('content')
-<<<<<<< HEAD
 <div class="max-w-5xl mx-auto space-y-5 pb-10">
-=======
-<div class="max-w-3xl mx-auto space-y-3 pb-10">
->>>>>>> 98d116f109f33ba44ea9839ed03fce5fd27331a3
     <div>
         <h1 class="font-serif-title text-2xl sm:text-3xl font-bold text-[#3D1824]">Profil Pembeli</h1>
         <p class="text-xs text-[#7A4958]">Kelola informasi akun dan alamat pengiriman Anda.</p>
     </div>
-    <div class="bg-white rounded-[2rem] border border-[#F8BBD0] p-6 sm:p-7 shadow-2xs">
 
     <!-- Banner Profil Rose-Mauve -->
     <div class="bg-gradient-to-r from-[#A64D69] to-[#8E3B56] text-white rounded-[2rem] p-6 sm:p-7 flex flex-col sm:flex-row items-center gap-5 shadow-sm">
@@ -58,19 +53,10 @@
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <div>
-        <label class="block font-bold mb-1 text-[#3D1824]">Jenis Kelamin</label>
-        <select name="gender" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
-            <option value="">-- Pilih Jenis Kelamin --</option>
-            <option value="Laki-laki" {{ session('user_gender') === 'Laki-laki' ? 'selected' : '' }}>Laki-laki</option>
-            <option value="Perempuan" {{ session('user_gender') === 'Perempuan' ? 'selected' : '' }}>Perempuan</option>
-        </select>
-    </div>
-    <div>
-        <label class="block font-bold mb-1 text-[#3D1824]">Tanggal Lahir</label>
-        <input type="date" name="birthdate" value="{{ session('user_birthdate') }}" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
-    </div>
-</div>
+                    <div>
+                        <label class="block font-bold mb-1 text-[#7A4958]">Nama Lengkap</label>
+                        <input type="text" name="name" value="{{ $user['name'] }}" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
+                    </div>
                     <div>
                         <label class="block font-bold mb-1 text-[#7A4958]">Nomor HP</label>
                         <input type="text" name="phone" value="{{ $user['phone'] }}" class="w-full bg-[#FFF7FA] border border-[#F8BBD0] rounded-2xl px-4 py-2.5 font-semibold">
@@ -126,56 +112,47 @@
                 </div>
             </div>
 
-            <!-- TAB 3: Pembayaran -->
-<div id="tabPanel-pembayaran" class="profile-panel hidden space-y-5">
-    <h3 class="text-base font-extrabold text-[#3D1824] border-b border-[#FCE4EC] pb-3">Rekening Bank Saya</h3>
+            <!-- TAB 3: Pembayaran (Terhubung ke form terpisah di luar) -->
+            <div id="tabPanel-pembayaran" class="profile-panel hidden space-y-5">
+                <h3 class="text-base font-extrabold text-[#3D1824] border-b border-[#FCE4EC] pb-3">Rekening Bank Saya</h3>
 
-    <!-- Daftar Rekening Tersimpan -->
-    <div class="space-y-2.5">
-        @forelse($bankAccounts ?? [] as $bank)
-            <div class="p-4 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] flex items-center justify-between gap-3">
-                <div>
-                    <p class="font-extrabold text-[#3D1824]">{{ $bank->provider }} • <span class="font-mono">{{ $bank->account_number }}</span></p>
-                    <p class="text-[11px] text-[#7A4958]">a.n. {{ $bank->account_holder }}</p>
+                <!-- Daftar Rekening Tersimpan -->
+                <div class="space-y-2.5">
+                    @forelse($bankAccounts ?? [] as $bank)
+                        <div class="p-4 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] flex items-center justify-between gap-3">
+                            <div>
+                                <p class="font-extrabold text-[#3D1824]">{{ $bank->provider }} • <span class="font-mono">{{ $bank->account_number }}</span></p>
+                                <p class="text-[11px] text-[#7A4958]">a.n. {{ $bank->account_holder }}</p>
+                            </div>
+                            <button type="submit" form="deleteBank-{{ $bank->id }}" onclick="return confirm('Hapus rekening ini?')" class="px-3 py-1.5 rounded-full bg-rose-100 text-rose-700 font-bold hover:bg-rose-200 transition">
+                                Hapus
+                            </button>
+                        </div>
+                    @empty
+                        <p class="text-xs text-[#7A4958] italic p-4 rounded-2xl bg-[#FFF7FA] border border-[#FCE4EC]">Belum ada rekening terdaftar. Tambahkan rekening Anda di bawah ini.</p>
+                    @endforelse
                 </div>
-                <form action="{{ route('bank.destroy', $bank->id) }}" method="POST" onsubmit="return confirm('Hapus rekening ini?')">
-                    @csrf
-                    @method('DELETE')
-                    <button type="submit" class="px-3 py-1.5 rounded-full bg-rose-100 text-rose-700 font-bold hover:bg-rose-200 transition">Hapus</button>
-                </form>
+
+                <!-- Input Tambah Rekening Baru -->
+                <div class="p-4 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] space-y-3">
+                    <p class="font-extrabold text-[#3D1824]">+ Tambah Rekening Baru</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <select name="provider" form="bankStoreForm" required class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2 font-semibold">
+                            <option value="">-- Pilih Bank --</option>
+                            <option value="BCA">BCA</option>
+                            <option value="BRI">BRI</option>
+                            <option value="BNI">BNI</option>
+                            <option value="Mandiri">Mandiri</option>
+                            <option value="SeaBank">SeaBank</option>
+                        </select>
+                        <input type="text" name="account_number" form="bankStoreForm" placeholder="Nomor Rekening" required class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2 font-mono">
+                        <input type="text" name="account_holder" form="bankStoreForm" value="{{ $user['name'] }}" placeholder="Nama Pemilik" required class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2">
+                    </div>
+                    <button type="submit" form="bankStoreForm" class="px-5 py-2 bg-[#A64D69] hover:bg-[#88334E] text-white font-extrabold rounded-full">
+                        Simpan Rekening
+                    </button>
+                </div>
             </div>
-        @empty
-            <p class="text-xs text-[#7A4958] italic p-4 rounded-2xl bg-[#FFF7FA] border border-[#FCE4EC]">Belum ada rekening terdaftar. Tambahkan rekening Anda di bawah ini.</p>
-        @endforelse
-    </div>
-
-    <!-- Form Tambah Rekening Baru -->
-    <form action="{{ route('bank.store') }}" method="POST" class="p-4 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] space-y-3">
-        @csrf
-        <p class="font-extrabold text-[#3D1824]">+ Tambah Rekening Baru</p>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <select name="provider" required class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2 font-semibold">
-                <option value="">-- Pilih Bank --</option>
-                <option value="BCA">BCA</option>
-                <option value="BRI">BRI</option>
-                <option value="BNI">BNI</option>
-                <option value="Mandiri">Mandiri</option>
-                <option value="SeaBank">SeaBank</option>
-            </select>
-            <input type="text" name="account_number" placeholder="Nomor Rekening" required class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2 font-mono">
-            <input type="text" name="account_holder" value="{{ $user['name'] }}" placeholder="Nama Pemilik" required class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2">
-        </div>
-        <button type="submit" class="px-5 py-2 bg-[#A64D69] hover:bg-[#88334E] text-white font-extrabold rounded-full">Simpan Rekening</button>
-    </form>
-</div>
-
-<div id="bankInputBox" class="hidden p-4 rounded-2xl bg-[#FFF7FA] border border-[#F8BBD0] space-y-2.5 text-xs">
-    <p class="font-extrabold text-[#3D1824]">Nomor Rekening Pengirim (Opsional / Jika Belum Terdaftar)</p>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <input type="text" name="sender_bank" placeholder="Nama Bank (Misal: BCA)" class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2">
-        <input type="text" name="sender_account" placeholder="Nomor Rekening Anda" class="bg-white border border-[#F8BBD0] rounded-xl px-3 py-2 font-mono">
-    </div>
-</div>
 
             <!-- TAB 4: Notifikasi -->
             <div id="tabPanel-notifikasi" class="profile-panel hidden space-y-4">
@@ -240,6 +217,18 @@
         </div>
     </form>
 </div>
+
+<!-- Form Terpisah untuk Tambah & Hapus Rekening (Agar tidak nested form) -->
+<form id="bankStoreForm" action="{{ route('bank.store') }}" method="POST" class="hidden">
+    @csrf
+</form>
+
+@foreach($bankAccounts ?? [] as $bank)
+    <form id="deleteBank-{{ $bank->id }}" action="{{ route('bank.destroy', $bank->id) }}" method="POST" class="hidden">
+        @csrf
+        @method('DELETE')
+    </form>
+@endforeach
 
 <script>
 function switchProfileTab(key) {

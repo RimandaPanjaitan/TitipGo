@@ -125,6 +125,7 @@ class JastipController extends Controller
                 'address'     => trim($request->street) . ', ' . trim($request->city) . ', ' . trim($request->province) . ' ' . trim($request->postal_code),
                 'birthdate'   => '',
                 'gender'      => '',
+                'is_jastiper' => $isJastiper,
             ];
             Cache::put($accountKey, $userData, now()->addDays(30));
 
@@ -168,6 +169,16 @@ class JastipController extends Controller
                 return back()
                     ->withInput($request->except('password'))
                     ->with('error', "Kata sandi salah! Sisa percobaan Anda: {$sisa} kali lagi.");
+            }
+
+            // Kunci permanen satu arah: akun Jastiper tidak boleh login sebagai Pembeli
+            if (!empty($savedUser['is_jastiper'])) {
+                if ($request->role === 'buyer') {
+                    return back()
+                        ->withInput($request->except('password'))
+                        ->with('error', 'Akun ini sudah berstatus Partner Jastiper dan tidak dapat masuk sebagai Pembeli.');
+                }
+                $isJastiper = true;
             }
 
             Cache::forget($attemptKey);
@@ -448,49 +459,59 @@ class JastipController extends Controller
     {
         $request->validate([
             'payment_method' => 'required|string|max:60',
+            'sender_bank'    => 'required|string|max:50',
+            'sender_account' => 'required|string|max:50',
+            'paid_amount'    => 'required|integer|min:1000',
             'payment_proof'  => 'nullable|image|mimes:jpg,jpeg,png,webp|max:3072',
         ]);
 
         $order = Order::with('item')->findOrFail($orderId);
 
-        // Jika pembeli mengisi rekening baru saat checkout, simpan ke daftar rekening akunnya
-        if ($request->filled('sender_bank') && $request->filled('sender_account')) {
-            BankAccount::firstOrCreate(
-                [
-                    'user_email'     => session('user_email'),
-                    'account_number' => trim($request->sender_account),
-                ],
-                [
-                    'provider'       => trim($request->sender_bank),
-                    'account_holder' => session('user_name', $order->buyer_name),
-                    'is_primary'     => false,
-                ]
-            );
+        if ((int) $request->paid_amount !== (int) $order->total_price) {
+            return back()->withInput()->with('error', 'Jumlah pembayaran harus sesuai dengan total tagihan: Rp ' . number_format($order->total_price, 0, ',', '.'));
         }
+
+        // Otomatis simpan rekening jika belum terdaftar
+        BankAccount::firstOrCreate(
+            [
+                'user_email'     => session('user_email'),
+                'account_number' => trim($request->sender_account),
+            ],
+            [
+                'provider'       => trim($request->sender_bank),
+                'account_holder' => session('user_name', $order->buyer_name),
+                'is_primary'     => false,
+            ]
+        );
 
         $proofPath = $order->payment_proof;
         if ($request->hasFile('payment_proof')) {
             $proofPath = $request->file('payment_proof')->store('payment_proofs', 'public');
         }
 
-        $status = $request->hasFile('payment_proof') ? 'Terverifikasi & Lunas' : 'Lunas';
-
         $order->update([
-            'payment_method'    => $request->payment_method,
-            'payment_status'    => $status,
+            'payment_method'    => $request->payment_method . ' (' . $request->sender_bank . ' - ' . $request->sender_account . ')',
+            'payment_status'    => 'Menunggu Verifikasi',
             'payment_proof'     => $proofPath,
-            'payment_reference' => $order->payment_reference ?: 'INV-' . strtoupper(Str::random(8)),
+            'payment_reference' => $order->payment_reference ?: 'PG-' . strtoupper(Str::random(8)),
         ]);
 
         $this->notifyActivity(
             'buyer',
-            "Pembayaran {$status} #{$order->order_code}",
-            "Pembayaran ({$order->buyer_name}) Rp " . number_format($order->total_price, 0, ',', '.') . " via {$request->payment_method} berhasil diverifikasi.",
+            "Pembayaran Diproses #{$order->order_code}",
+            "Pembayaran Rp " . number_format($order->total_price, 0, ',', '.') . " sedang menunggu verifikasi dari Jastiper.",
             $order->buyer_email ?: session('user_email')
         );
 
+        $this->notifyActivity(
+            'jastiper',
+            "Verifikasi Pembayaran #{$order->order_code}",
+            "{$order->buyer_name} telah mengirim pembayaran. Silakan verifikasi di menu Pesanan.",
+            $order->item->jastiper_email ?? session('user_email')
+        );
+
         return redirect()->route('buyer.receipt', $order->id)
-            ->with('success', "Pembayaran via {$request->payment_method} berhasil diverifikasi!");
+            ->with('success', 'Pembayaran terkirim! Status saat ini: Menunggu Verifikasi Jastiper.');
     }
 
     public function createPaymentApiToken(Request $request, $orderId)
@@ -698,6 +719,18 @@ class JastipController extends Controller
             );
         } catch (\Throwable $e) {
             // Lanjutkan
+        }
+
+        // Simpan status Jastiper secara permanen di Cache agar tidak bisa login sebagai Pembeli lagi
+        $accountKey = 'registered_user_' . md5($email);
+        if ($savedUser = Cache::get($accountKey)) {
+            $savedUser['is_jastiper'] = true;
+            $savedUser['name']        = trim($request->name);
+            $savedUser['phone']       = trim($request->phone);
+            $savedUser['city']        = trim($request->city);
+            $savedUser['province']    = trim($request->province);
+            $savedUser['address']     = trim($request->full_address);
+            Cache::put($accountKey, $savedUser, now()->addDays(30));
         }
 
         session([
@@ -909,12 +942,34 @@ class JastipController extends Controller
         return view('shopper.orders', compact('orders'));
     }
 
+    public function verifyPayment($orderId)
+    {
+        if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
+
+        $order = Order::findOrFail($orderId);
+        $order->update(['payment_status' => 'Terverifikasi & Lunas']);
+
+        $this->notifyActivity(
+            'buyer',
+            "Pembayaran Lunas #{$order->order_code}",
+            "Pembayaran Anda telah diverifikasi dan disetujui oleh Jastiper. Pesanan resmi Lunas!",
+            $order->buyer_email
+        );
+
+        return back()->with('success', "Pembayaran #{$order->order_code} berhasil di-Approve & Lunas!");
+    }
+
     public function updateOrderStatus(Request $request, $orderId)
     {
         if (!session('is_jastiper')) return redirect()->route('jastiper.apply');
 
         $order = Order::findOrFail($orderId);
-        $step  = (int) $request->input('step_status', min(4, $order->step_status + 1));
+
+        if (!in_array($order->payment_status, ['Lunas', 'Terverifikasi & Lunas'])) {
+            return back()->with('error', 'Harap Approve (Verifikasi) pembayaran pembeli terlebih dahulu sebelum mengubah tahap pengiriman!');
+        }
+
+        $step = (int) $request->input('step_status', min(4, $order->step_status + 1));
 
         $labels = [
             1 => '1. Pesanan Diterima & Dibeli di Negara Asal',
